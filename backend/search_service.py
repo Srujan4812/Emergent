@@ -61,63 +61,58 @@ class SearchService:
             # Expand query with multilingual keywords
             expanded_terms = self._expand_search_terms(query, language)
             
-            # Build MongoDB query
-            search_conditions = []
-            
-            # Text search on indexed fields
-            search_conditions.append({
-                '$text': {'$search': query}
-            })
-            
-            # Regex search on key fields for expanded terms
+            # Build simple regex search query
             regex_conditions = []
             for term in expanded_terms:
-                regex_pattern = re.escape(term)
-                regex_conditions.extend([
-                    {'disorder_name': {'$regex': regex_pattern, '$options': 'i'}},
-                    {'description': {'$regex': regex_pattern, '$options': 'i'}},
-                    {'sanskrit_term': {'$regex': regex_pattern, '$options': 'i'}},
-                    {'code': {'$regex': regex_pattern, '$options': 'i'}}
-                ])
+                regex_pattern = re.escape(term.strip())
+                if regex_pattern:  # Only add non-empty patterns
+                    regex_conditions.extend([
+                        {'disorder_name': {'$regex': regex_pattern, '$options': 'i'}},
+                        {'description': {'$regex': regex_pattern, '$options': 'i'}},
+                        {'sanskrit_term': {'$regex': regex_pattern, '$options': 'i'}},
+                        {'code': {'$regex': regex_pattern, '$options': 'i'}}
+                    ])
             
-            if regex_conditions:
-                search_conditions.append({'$or': regex_conditions})
+            # If no regex conditions, use basic text search on search_terms array
+            if not regex_conditions:
+                query_filter = {'search_terms': {'$in': [query.lower()]}}
+            else:
+                query_filter = {'$or': regex_conditions}
             
-            # Execute search
-            pipeline = [
-                {'$match': {'$or': search_conditions}},
-                {'$addFields': {
-                    'relevance_score': {
-                        '$add': [
-                            # Exact code match gets highest score
-                            {'$cond': [{'$eq': ['$code', query.upper()]}, 100, 0]},
-                            # Disorder name match
-                            {'$cond': [{'$regexMatch': {'input': '$disorder_name', 'regex': re.escape(query), 'options': 'i'}}, 50, 0]},
-                            # Description match
-                            {'$cond': [{'$regexMatch': {'input': '$description', 'regex': re.escape(query), 'options': 'i'}}, 30, 0]},
-                            # Sanskrit term match
-                            {'$cond': [{'$regexMatch': {'input': '$sanskrit_term', 'regex': re.escape(query), 'options': 'i'}}, 40, 0]},
-                            # Text search score
-                            {'$ifNull': [{'$meta': 'textScore'}, 0]}
-                        ]
-                    }
-                }},
-                {'$sort': {'relevance_score': -1, 'disorder_name': 1}},
-                {'$limit': limit}
-            ]
+            # Execute search with scoring
+            results = await self.db.namaste_codes.find(query_filter).limit(limit).to_list(length=limit)
             
-            results = await self.db.namaste_codes.aggregate(pipeline).to_list(length=limit)
-            
-            # Convert to SearchSuggestion objects
+            # Score and sort results
             suggestions = []
             for result in results:
+                score = 1.0
+                
+                # Boost exact code matches
+                if result['code'].lower() == query.lower():
+                    score += 100
+                
+                # Boost disorder name matches
+                if query.lower() in result['disorder_name'].lower():
+                    score += 50
+                
+                # Boost description matches
+                if query.lower() in result['description'].lower():
+                    score += 30
+                
+                # Boost Sanskrit term matches
+                if result.get('sanskrit_term') and query.lower() in result['sanskrit_term'].lower():
+                    score += 40
+                
                 suggestion = SearchSuggestion(
                     code=result['code'],
                     disorder_name=result['disorder_name'],
                     description=result['description'],
-                    relevance_score=result.get('relevance_score', 1.0)
+                    relevance_score=score
                 )
                 suggestions.append(suggestion)
+            
+            # Sort by relevance score
+            suggestions.sort(key=lambda x: x.relevance_score, reverse=True)
             
             logger.info(f"Search for '{query}' returned {len(suggestions)} results")
             return suggestions
