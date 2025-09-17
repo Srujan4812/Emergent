@@ -50,10 +50,10 @@ async def import_namaste_codes():
                 'existing_icd11_mapping': row.get('ICD11_Bio_Mapping', ''),
                 'created_date': datetime.utcnow(),
                 'search_terms': [
-                    row['Disorder_Name'].lower(),
-                    row['Description'].lower(),
-                    row.get('Sanskrit_Term', '').lower(),
-                    row['Code'].lower()
+                    str(row['Disorder_Name']).lower(),
+                    str(row['Description']).lower(),
+                    str(row.get('Sanskrit_Term', '')).lower(),
+                    str(row['Code']).lower()
                 ]
             }
             documents.append(doc)
