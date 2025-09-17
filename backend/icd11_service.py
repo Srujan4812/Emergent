@@ -69,7 +69,7 @@ class ICD11Service:
         }
         
         # Search in MMS (Mortality and Morbidity Statistics) linearization
-        search_url = f"{self.api_base_url}/icd/release/11/mms/search"
+        search_url = f"{self.api_base_url}/icd/release/11/2024-01/mms/search"
         params = {
             'q': query,
             'flatResults': 'false',
